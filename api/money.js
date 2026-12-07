@@ -14,7 +14,7 @@ function rateLimited(ip) {
   return list.length > LIMIT_PER_HOUR;
 }
 
-const TRUSTED = 'federalreserve.gov, irs.gov, consumerfinance.gov, sec.gov, investor.gov, bls.gov, bea.gov, fdic.gov, ssa.gov, treasury.gov, studentaid.gov, reuters.com, apnews.com, wsj.com, bloomberg.com, cnbc.com, npr.org (Planet Money), investopedia.com, nerdwallet.com, bankrate.com';
+const TRUSTED = 'ONLY these kinds of sources (anything else will be thrown out): any .gov site, newyorkfed.org, freddiemac.com, nytimes.com, washingtonpost.com, marketwatch.com, axios.com, forbes.com, barrons.com, kiplinger.com, morningstar.com, federalreserve.gov, irs.gov, consumerfinance.gov, sec.gov, investor.gov, bls.gov, bea.gov, fdic.gov, ssa.gov, treasury.gov, studentaid.gov, reuters.com, apnews.com, wsj.com, bloomberg.com, cnbc.com, npr.org (Planet Money), investopedia.com, nerdwallet.com, bankrate.com';
 
 const RULES = `
 TOOL: "Money 101 — The Basics of Personal Finance and Economics."
@@ -167,9 +167,19 @@ function parseJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-// Only keep links that really came back from the live web search.
+// Trusted outlets only (plus any .gov site).
+const ALLOWED_SITES = ['reuters.com','apnews.com','wsj.com','bloomberg.com','cnbc.com','npr.org','nytimes.com','washingtonpost.com','ft.com','marketwatch.com','axios.com','cbsnews.com','abcnews.go.com','nbcnews.com','usatoday.com','forbes.com','fortune.com','barrons.com','kiplinger.com','investopedia.com','nerdwallet.com','bankrate.com','morningstar.com','money.usnews.com','federalreserve.gov','newyorkfed.org','stlouisfed.org','freddiemac.com','fanniemae.com','finra.org','investor.gov','pewresearch.org','brookings.edu','imf.org','worldbank.org'];
+function trustedSite(u) {
+  try {
+    const h = new URL(u).hostname.replace(/^www\./, '').toLowerCase();
+    if (h.endsWith('.gov')) return true;
+    return ALLOWED_SITES.some(d => h === d || h.endsWith('.' + d));
+  } catch { return false; }
+}
+
+// Only keep links that really came back from the live web search AND come from trusted outlets.
 function keepVerified(list, urls) {
-  return (Array.isArray(list) ? list : []).filter(x => x && x.url && /^https:\/\//.test(x.url) && urls.has(normUrl(x.url)));
+  return (Array.isArray(list) ? list : []).filter(x => x && x.url && /^https:\/\//.test(x.url) && urls.has(normUrl(x.url)) && trustedSite(x.url));
 }
 
 module.exports = async (req, res) => {
