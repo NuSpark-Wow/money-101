@@ -52,11 +52,11 @@ ${subject}
 LENGTH: exactly ${paras} Professor paragraphs (each 3–5 sentences). ${deanOn ? 'Dean: ' + deanPlan + ' (each 2–4 sentences).' : 'The Dean is switched OFF: no Dean segments and deanNote must be "".'}
 RESEARCH: Use web search to (1) confirm any current figures and (2) find exactly 4 articles to read next: 2 for the Professor's side (clear explainers / how-tos) and 2 for the Dean's side (what's changing, caveats, other views). Sources: prefer ${TRUSTED}. Articles from the last 12 months (official explainer pages are fine at any age). Prefer free, non-paywalled pages. No sponsored content, no "best card / best account" affiliate lists, no stock-pick articles. Use ONLY URLs that appeared in your search results — copy them exactly.
 ${diagramRules()}
-OUTPUT: After researching, reply with ONLY this JSON (no markdown fences, no other text):
+OUTPUT: After researching, reply with this JSON (no markdown fences, no other text), then on a new line the diagram wrapped like <DIAGRAM><svg ...>...</svg></DIAGRAM>. Never put SVG inside the JSON. Inside JSON strings use only single quotes ' for quoting, never unescaped double quotes.
 {
  "title": "lesson title",
  "segments": [ {"speaker":"professor","text":"paragraph"}, {"speaker":"dean","text":"comment"} ],
- "diagram": {"title":"short diagram title","svg":"<svg ...>...</svg>"},
+ "diagramTitle": "short diagram title",
  "definitions": [ {"term":"APR","definition":"one plain-English sentence","more":"2 sentences: more detail and why it matters"} ],
  "consider": ["4 to 6 short, practical things to consider (not advice to buy anything)"],
  "deanNote": "${deanOn ? '2–3 sentences: what to remember, what to watch out for, what is coming next' : ''}",
@@ -72,9 +72,9 @@ function askPrompt(b) {
 TASK: A student in the Money 101 lesson "${b.lessonTitle}" asks ${who} a question: "${b.question}".
 Lesson so far (summary): ${String(b.context || '').slice(0, 2500)}
 Answer as ${who} in 2–3 short paragraphs. ${b.who === 'dean' ? 'Give a genuine second opinion: caveats, what was missed, other views, what is ahead.' : 'If it helps, the Dean may add ONE short comment after the Professor (only if he adds something new).'} If the question is off-topic, gently bring it back to money. Use web search only if a current figure is needed.
-If a new diagram would really help, include one; otherwise set "diagram": null.
+If a new diagram would really help, add it AFTER the JSON wrapped like <DIAGRAM><svg ...>...</svg></DIAGRAM> and set "diagramTitle"; otherwise leave diagramTitle "" and add no diagram.
 ${diagramRules()}
-OUTPUT: ONLY JSON: {"segments":[{"speaker":"professor|dean","text":""}],"diagram":null}`;
+OUTPUT: JSON (no fences): {"segments":[{"speaker":"professor|dean","text":""}],"diagramTitle":""} then the optional <DIAGRAM> block. Inside JSON strings never use unescaped double quotes.`;
 }
 
 function updatesPrompt(b) {
@@ -86,7 +86,7 @@ Search the web several times. Up to 8 updates. If fewer than 8 solid, dated upda
 "meaning" = "What It Means for You": one plain-English, GENERAL sentence ("borrowing could get cheaper"), never personal advice ("refinance now").
 "lesson" = the single best matching lesson from this catalog (copy the text exactly), or "" if none fits:
 ${(b.catalog || []).slice(0, 80).join('\n')}
-OUTPUT: ONLY JSON: {"updates":[{"category":"","headline":"","source":"","date":"Mon D, YYYY","url":"","summary":"one paragraph, 3 sentences","meaning":"","lesson":""}]}`;
+OUTPUT: ONLY JSON (no fences; inside strings never use unescaped double quotes): {"updates":[{"category":"","headline":"","source":"","date":"Mon D, YYYY","url":"","summary":"one paragraph, 3 sentences","meaning":"","lesson":""}]}`;
 }
 
 async function callClaude(prompt, maxUses, maxTokens) {
@@ -110,6 +110,7 @@ async function callClaude(prompt, maxUses, maxTokens) {
       if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
         block.content.forEach(x => x.url && urls.add(normUrl(x.url)));
       }
+      if (block.type === 'web_search_tool_result') finalText = '';
       if (block.type === 'text') finalText += block.text;
     }
     if (data.stop_reason === 'pause_turn') {
@@ -119,7 +120,35 @@ async function callClaude(prompt, maxUses, maxTokens) {
     }
     break;
   }
-  return { json: parseJson(finalText), urls };
+  const { svg, rest } = splitDiagram(finalText);
+  let json;
+  try { json = parseJson(rest); }
+  catch (e) { json = await repairJson(rest); }
+  if (svg) json.diagram = { title: json.diagramTitle || '', svg };
+  return { json, urls };
+}
+
+function splitDiagram(text) {
+  const m = text.match(/<svg[\s\S]*<\/svg>/i);
+  const svg = m ? m[0] : '';
+  const rest = text.replace(/<DIAGRAM>[\s\S]*?<\/DIAGRAM>/gi, '').replace(/<svg[\s\S]*<\/svg>/i, '');
+  return { svg, rest };
+}
+
+// If the AI's JSON is broken, ask it once to send back clean JSON (no new web search).
+async function repairJson(broken) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({
+      model: MODEL, max_tokens: 8000,
+      messages: [{ role: 'user', content: 'This JSON is invalid. Return the SAME content as valid JSON only, no fences, no other text. Escape any double quotes inside strings.\n\n' + broken.slice(0, 30000) }]
+    })
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error('The lesson came back in the wrong format. Please try again.');
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  return parseJson(text);
 }
 
 function normUrl(u) {
@@ -128,6 +157,7 @@ function normUrl(u) {
 }
 
 function parseJson(text) {
+  text = String(text).replace(/```json|```/g, '');
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
   if (start < 0 || end < start) throw new Error('The lesson came back in the wrong format. Please try again.');
