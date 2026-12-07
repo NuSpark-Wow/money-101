@@ -94,6 +94,7 @@ async function callClaude(prompt, maxUses, maxTokens) {
   let messages = [{ role: 'user', content: prompt }];
   const urls = new Set();
   let finalText = '';
+  let stop = '';
   for (let turn = 0; turn < 4; turn++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -113,6 +114,7 @@ async function callClaude(prompt, maxUses, maxTokens) {
       if (block.type === 'web_search_tool_result') finalText = '';
       if (block.type === 'text') finalText += block.text;
     }
+    stop = data.stop_reason;
     if (data.stop_reason === 'pause_turn') {
       messages = [...messages, { role: 'assistant', content: data.content }];
       finalText = '';
@@ -121,9 +123,10 @@ async function callClaude(prompt, maxUses, maxTokens) {
     break;
   }
   const { svg, rest } = splitDiagram(finalText);
-  let json;
+  let json, repaired = false;
   try { json = parseJson(rest); }
-  catch (e) { json = await repairJson(rest); }
+  catch (e) { json = await repairJson(rest); repaired = true; }
+  json._meta = { stop, repaired, model: MODEL };
   if (svg) json.diagram = { title: json.diagramTitle || '', svg };
   return { json, urls };
 }
@@ -141,7 +144,7 @@ async function repairJson(broken) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
-      model: MODEL, max_tokens: 8000,
+      model: MODEL, max_tokens: 16000,
       messages: [{ role: 'user', content: 'This JSON is invalid. Return the SAME content as valid JSON only, no fences, no other text. Escape any double quotes inside strings.\n\n' + broken.slice(0, 30000) }]
     })
   });
@@ -177,17 +180,17 @@ module.exports = async (req, res) => {
   const b = req.body || {};
   try {
     if (b.mode === 'lesson') {
-      const tokens = b.length === 'full' ? 12000 : b.length === 'quick' ? 6000 : 9000;
+      const tokens = b.length === 'full' ? 20000 : b.length === 'quick' ? 14000 : 18000;
       const { json, urls } = await callClaude(lessonPrompt(b), 6, tokens);
       json.readMore = keepVerified(json.readMore, urls).slice(0, 4);
       return res.status(200).json(json);
     }
     if (b.mode === 'ask') {
-      const { json } = await callClaude(askPrompt(b), 2, 4000);
+      const { json } = await callClaude(askPrompt(b), 2, 8000);
       return res.status(200).json(json);
     }
     if (b.mode === 'updates') {
-      const { json, urls } = await callClaude(updatesPrompt(b), 8, 6000);
+      const { json, urls } = await callClaude(updatesPrompt(b), 8, 10000);
       json.updates = keepVerified(json.updates, urls).slice(0, 8);
       return res.status(200).json(json);
     }
