@@ -499,7 +499,8 @@ function safeSvg(svg){
 }
 function renderDiagram(dg){
   const svg=dg?safeSvg(dg.svg):"";
-  $("diagram").innerHTML= svg ? `<div style="width:100%">${svg}<div class="cap">${esc(dg.title||"")}</div></div>` : `<div class="loading">📊 No diagram for this one. Follow along with the lesson below.</div>`;
+  const t=(dg&&dg.title)||""; const dup=t && svg.toLowerCase().includes(t.toLowerCase().replace(/&/g,"&amp;"));
+  $("diagram").innerHTML= svg ? `<div style="width:100%">${svg}${dup?"":`<div class="cap">${esc(t)}</div>`}</div>` : `<div class="loading">📊 No diagram for this one. Follow along with the lesson below.</div>`;
 }
 function renderTranscript(){
   $("transcript").innerHTML=S.segs.map((s,i)=>{
